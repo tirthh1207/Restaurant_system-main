@@ -1,59 +1,56 @@
-"""
-Role: Data Access Layer
+# app/modules/menu/models.py
 
-This module defines the SQLAlchemy database models and the database connection
-setup for the menu system. It includes the `Category` and `MenuItem` models.
-"""
+from sqlalchemy import Column, String, Boolean, ForeignKey, Numeric, Text, Integer
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, ForeignKey, create_engine
-from sqlalchemy.orm import relationship, declarative_base, sessionmaker
-
-SQLALCHEMY_DATABASE_URL = "sqlite:///./menu.db"
-# If using a different database, change the URL here. e.g.:
-# SQLALCHEMY_DATABASE_URL = "postgresql://user:password@postgresserver/db"
-
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL, connect_args={"check_same_thread": False}
-)
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
-Base = declarative_base()
-
-# Dependency to get the database session
-def get_db():
-    """Yields a database session and ensures it is closed after use."""
-    db = SessionLocal()
-    try:
-        yield db
-    finally:
-        db.close()
+from app.core.database import Base
+from app.core.constants import MenuItemStatus, FoodType
 
 
 class Category(Base):
-    """
-    SQLAlchemy model representing a menu category (e.g., 'Starters', 'Main Course').
-    """
     __tablename__ = "categories"
 
-    id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, unique=True, index=True, nullable=False)
-    description = Column(String, nullable=True)
+    name        = Column(String(100), unique=True, nullable=False, index=True)
+    description = Column(Text, nullable=True)
+    sort_order  = Column(Integer, default=0)  # For menu ordering
+    is_active   = Column(Boolean, default=True, nullable=False)
 
-    items = relationship("MenuItem", back_populates="category")
+    items = relationship(
+        "MenuItem",
+        back_populates="category",
+        lazy="select",
+    )
 
 
 class MenuItem(Base):
-    """
-    SQLAlchemy model representing an individual menu item.
-    """
     __tablename__ = "menu_items"
 
-    id = Column(String, primary_key=True, index=True)
-    name = Column(String, index=True, nullable=False)
-    description = Column(String, nullable=True)
-    price = Column(Float, nullable=False)
-    image = Column(String, nullable=True)
-    available = Column(Boolean, default=True)
-    
-    category_id = Column(Integer, ForeignKey("categories.id"), nullable=False)
+    name        = Column(String(200), nullable=False, index=True)
+    description = Column(Text, nullable=True)
+
+    # Decimal(10, 2) → max ₹99,999,999.99 — never Float
+    price       = Column(Numeric(10, 2), nullable=False)
+
+    image_url   = Column(String(500), nullable=True)
+    food_type   = Column(String(20), nullable=False, default=FoodType.VEG)
+    status      = Column(
+                    String(20),
+                    nullable=False,
+                    default=MenuItemStatus.ACTIVE
+                  )
+
+    # GST slab specific to this item (overrides global default)
+    gst_percentage = Column(Numeric(5, 2), nullable=False, default=5)
+
+    category_id = Column(
+                    UUID(as_uuid=True),
+                    ForeignKey("categories.id", ondelete="RESTRICT"),
+                    nullable=False,
+                    index=True,
+                  )
     category = relationship("Category", back_populates="items")
+
+    @property
+    def is_available(self) -> bool:
+        return self.status == MenuItemStatus.ACTIVE

@@ -1,60 +1,77 @@
-"""
-Role: Data Validation Layer
+# app/modules/menu/schemas.py
 
-This module defines the Pydantic schemas used for validating data coming in
-and out of the FastAPI application.
-"""
-
-from pydantic import BaseModel, ConfigDict, Field
+from decimal import Decimal
 from typing import Optional, List
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class MenuItemBase(BaseModel):
-    """Base schema for Menu Item."""
-    name: str
-    description: Optional[str] = ""
-    price: float = Field(..., ge=0)
-    image: Optional[str] = ""
-    available: bool = True
+# ── Category ──────────────────────────────────────────────────────────────────
+
+class CategoryCreate(BaseModel):
+    name:        str            = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = None
+    sort_order:  int            = Field(default=0, ge=0)
 
 
-class MenuItemCreate(MenuItemBase):
-    """Schema for creating a Menu Item. Requires a category name."""
-    category_name: str
+class CategoryRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id:          UUID
+    name:        str
+    description: Optional[str]
+    sort_order:  int
+    is_active:   bool
+
+
+class CategoryWithItems(CategoryRead):
+    items: List["MenuItemRead"] = []
+
+
+# ── Menu Item ──────────────────────────────────────────────────────────────────
+
+class MenuItemCreate(BaseModel):
+    name:           str             = Field(..., min_length=1, max_length=200)
+    description:    Optional[str]   = None
+    price:          Decimal         = Field(..., gt=0, decimal_places=2)
+    category_id:    UUID
+    food_type:      str             = "veg"
+    gst_percentage: Decimal         = Field(default=Decimal("5.00"), ge=0)
+    image_url:      Optional[str]   = None
+
+    @field_validator("price")
+    @classmethod
+    def price_must_be_positive(cls, v: Decimal) -> Decimal:
+        if v <= 0:
+            raise ValueError("Price must be greater than zero")
+        return v
 
 
 class MenuItemUpdate(BaseModel):
-    """Schema for updating a Menu Item. All fields are optional."""
-    name: Optional[str] = None
-    description: Optional[str] = None
-    price: Optional[float] = Field(None, ge=0)
-    image: Optional[str] = None
-    available: Optional[bool] = None
-    category_name: Optional[str] = None
+    name:           Optional[str]     = Field(None, min_length=1, max_length=200)
+    description:    Optional[str]     = None
+    price:          Optional[Decimal] = Field(None, gt=0, decimal_places=2)
+    category_id:    Optional[UUID]    = None
+    food_type:      Optional[str]     = None
+    gst_percentage: Optional[Decimal] = Field(None, ge=0)
+    image_url:      Optional[str]     = None
+    status:         Optional[str]     = None
 
 
-class MenuItemRead(MenuItemBase):
-    """Schema for reading a Menu Item (used in API responses)."""
-    id: str
-    category_id: int
-
+class MenuItemRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    id:             UUID
+    name:           str
+    description:    Optional[str]
+    price:          Decimal
+    food_type:      str
+    status:         str
+    gst_percentage: Decimal
+    image_url:      Optional[str]
+    category_id:    UUID
 
-class CategoryBase(BaseModel):
-    """Base schema for Category."""
-    name: str
-    description: Optional[str] = ""
 
-
-class CategoryCreate(CategoryBase):
-    """Schema for creating a Category."""
-    pass
-
-
-class CategoryRead(CategoryBase):
-    """Schema for reading a Category, includes the associated items."""
-    id: int
-    items: List[MenuItemRead] = []
-
-    model_config = ConfigDict(from_attributes=True)
+# Required for forward reference in CategoryWithItems
+CategoryWithItems.model_rebuild()

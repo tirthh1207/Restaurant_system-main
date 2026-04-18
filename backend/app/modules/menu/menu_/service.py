@@ -1,112 +1,109 @@
-"""
-Role: Service Layer (Business Logic & Data Access)
+# app/modules/menu/service.py
 
-This module handles database operations (CRUD) for Categories and Menu Items.
-It acts as the bridge between the API routes and the SQLAlchemy models.
-"""
+from decimal import Decimal
+from typing import Optional, List
+from uuid import UUID
 
-import uuid
-from typing import List, Optional
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
 
-from . import models, schemas
-
-
-# ---------------------------
-# Category Operations
-# ---------------------------
-
-def get_category_by_name(db: Session, name: str) -> Optional[models.Category]:
-    """Retrieves a category by its name."""
-    return db.query(models.Category).filter(models.Category.name == name).first()
-
-def get_categories(db: Session, skip: int = 0, limit: int = 100) -> List[models.Category]:
-    """Retrieves a list of categories."""
-    return db.query(models.Category).offset(skip).limit(limit).all()
-
-def create_category(db: Session, category: schemas.CategoryCreate) -> models.Category:
-    """Creates a new category in the database."""
-    db_category = models.Category(name=category.name, description=category.description)
-    db.add(db_category)
-    try:
-        db.commit()
-        db.refresh(db_category)
-        return db_category
-    except IntegrityError:
-        db.rollback()
-        raise ValueError(f"Category with name '{category.name}' already exists.")
+from app.modules.menu.repository import CategoryRepository, MenuItemRepository
+from app.modules.menu.schemas import (
+    CategoryCreate, MenuItemCreate, MenuItemUpdate
+)
+from app.modules.menu.models import Category, MenuItem
 
 
-# ---------------------------
-# Menu Item Operations
-# ---------------------------
+class CategoryService:
 
-def get_item(db: Session, item_id: str) -> Optional[models.MenuItem]:
-    """Retrieves a menu item by its ID."""
-    return db.query(models.MenuItem).filter(models.MenuItem.id == item_id).first()
+    def __init__(self, db: Session):
+        self.repo = CategoryRepository(db)
+        self.db   = db
 
-def get_items(db: Session, skip: int = 0, limit: int = 100) -> List[models.MenuItem]:
-    """Retrieves a list of menu items."""
-    return db.query(models.MenuItem).offset(skip).limit(limit).all()
+    def create_category(self, data: CategoryCreate) -> Category:
+        category = self.repo.create(
+            name=data.name,
+            description=data.description,
+            sort_order=data.sort_order,
+        )
+        self.db.commit()
+        self.db.refresh(category)
+        return category
 
-def create_item(db: Session, item: schemas.MenuItemCreate) -> models.MenuItem:
-    """Creates a new menu item, associating it with a category.
-    If the category does not exist, it is created.
-    """
-    # 1. Ensure Category exists
-    category = get_category_by_name(db, item.category_name)
-    if not category:
-        category = create_category(db, schemas.CategoryCreate(name=item.category_name))
+    def get_all(self, skip: int = 0, limit: int = 100) -> List[Category]:
+        return self.repo.get_all(skip=skip, limit=limit)
 
-    # 2. Generate ID
-    clean_name = item.name.lower().replace(" ", "_").replace("'", "")
-    item_id = f"{item.category_name.lower().replace(' ', '_')}_{clean_name}_{uuid.uuid4().hex[:6]}"
+    def get_or_create_by_name(self, name: str) -> Category:
+        """
+        Used by the import pipeline — gets existing or creates new category.
+        Caller is responsible for committing the transaction.
+        """
+        existing = self.repo.get_by_name(name)
+        if existing:
+            return existing
+        return self.repo.create(name=name, description=None, sort_order=0)
 
-    # 3. Create Item
-    db_item = models.MenuItem(
-        id=item_id,
-        name=item.name,
-        description=item.description,
-        price=item.price,
-        image=item.image,
-        available=item.available,
-        category_id=category.id
-    )
-    db.add(db_item)
-    db.commit()
-    db.refresh(db_item)
-    return db_item
 
-def update_item(db: Session, item_id: str, item_update: schemas.MenuItemUpdate) -> Optional[models.MenuItem]:
-    """Updates an existing menu item."""
-    db_item = get_item(db, item_id)
-    if not db_item:
-        return None
+class MenuItemService:
 
-    update_data = item_update.model_dump(exclude_unset=True)
-    
-    # Handle category name change if provided
-    if "category_name" in update_data:
-        cat_name = update_data.pop("category_name")
-        category = get_category_by_name(db, cat_name)
+    def __init__(self, db: Session):
+        self.item_repo     = MenuItemRepository(db)
+        self.category_repo = CategoryRepository(db)
+        self.db            = db
+
+    def create_item(self, data: MenuItemCreate) -> MenuItem:
+        # Validate category exists
+        category = self.category_repo.get_by_id(data.category_id)
         if not category:
-            category = create_category(db, schemas.CategoryCreate(name=cat_name))
-        db_item.category_id = category.id
+            raise ValueError(f"Category {data.category_id} does not exist")
+        if not category.is_active:
+            raise ValueError(f"Category '{category.name}' is not active")
 
-    for key, value in update_data.items():
-        setattr(db_item, key, value)
+        item = self.item_repo.create(
+            name=data.name,
+            description=data.description,
+            price=data.price,
+            category_id=data.category_id,
+            food_type=data.food_type,
+            gst_percentage=data.gst_percentage,
+            image_url=data.image_url,
+        )
+        self.db.commit()
+        self.db.refresh(item)
+        return item
 
-    db.commit()
-    db.refresh(db_item)
-    return db_item
+    def get_item(self, item_id: UUID) -> Optional[MenuItem]:
+        return self.item_repo.get_by_id(item_id)
 
-def delete_item(db: Session, item_id: str) -> bool:
-    """Deletes a menu item by ID."""
-    db_item = get_item(db, item_id)
-    if not db_item:
-        return False
-    
-    db.delete(db_item)
-    db.commit()
-    return True
+    def get_items(
+        self,
+        skip: int = 0,
+        limit: int = 100,
+        category_id: Optional[UUID] = None,
+    ) -> List[MenuItem]:
+        return self.item_repo.get_all(skip=skip, limit=limit, category_id=category_id)
+
+    def update_item(self, item_id: UUID, data: MenuItemUpdate) -> MenuItem:
+        item = self.item_repo.get_by_id(item_id)
+        if not item:
+            raise ValueError(f"MenuItem {item_id} not found")
+
+        update_fields = data.model_dump(exclude_unset=True)
+
+        if "category_id" in update_fields:
+            category = self.category_repo.get_by_id(update_fields["category_id"])
+            if not category:
+                raise ValueError("Target category does not exist")
+
+        for field, value in update_fields.items():
+            setattr(item, field, value)
+
+        self.db.commit()
+        self.db.refresh(item)
+        return item
+
+    def delete_item(self, item_id: UUID) -> None:
+        item = self.item_repo.get_by_id(item_id)
+        if not item:
+            raise ValueError(f"MenuItem {item_id} not found")
+        self.item_repo.delete(item)
+        self.db.commit()
