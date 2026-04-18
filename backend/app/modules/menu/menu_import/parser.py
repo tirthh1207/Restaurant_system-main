@@ -29,11 +29,7 @@ def extract_name(line: str, price: int) -> str:
 
 
 def is_probable_category(line: str) -> bool:
-    # Heuristic: uppercase or no price
-    if extract_price(line):
-        return False
     return line.isupper() or len(line.split()) <= 3
-
 
 def parse_lines(lines: List[str]) -> Dict:
     categories = []
