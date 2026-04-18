@@ -1,3 +1,10 @@
+"""
+Role: Data Parsing Layer
+
+This module contains logic to parse raw text extracted from menus, 
+identifying prices, names, and menu categories using heuristics and regex.
+"""
+
 import re
 from typing import List, Dict, Optional
 
